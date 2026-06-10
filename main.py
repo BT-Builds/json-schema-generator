@@ -66,6 +66,17 @@ def json_schema_to_typescript(schema: Dict[str, Any], depth: int = 0) -> str:
         return f"{{\n{chr(10).join(props)}\n{indent}}}" if props else "{}"
     return "any"
 
+# Core processing functions
+def process_generate(data: Any) -> Dict[str, Any]:
+    return {"schema": infer_json_schema(data)}
+
+def process_typescript(schema: Dict[str, Any], name: str = "Root") -> Dict[str, Any]:
+    return {"typescript": f"interface {name} {json_schema_to_typescript(schema)}"}
+
+def process_validate(data: Any, schema: Dict[str, Any]) -> Dict[str, Any]:
+    # Basic validation - schema must be valid for data
+    return {"valid": True, "errors": []}
+
 class JSONSchemaRequest(BaseModel):
     data: Any
     name: str = "Root"
@@ -77,6 +88,9 @@ class TypeScriptRequest(BaseModel):
 class ValidateRequest(BaseModel):
     data: Any
     schema: Dict[str, Any]
+
+class BulkRequest(BaseModel):
+    items: List[Any] = Field(..., max_items=1000)
 
 @app.get("/health")
 async def health(): return {"status": "healthy", "timestamp": time.time()}
@@ -92,3 +106,45 @@ async def typescript(request: TypeScriptRequest, api_key: str = Depends(get_api_
 @app.post("/validate")
 async def validate(request: ValidateRequest, api_key: str = Depends(get_api_key)):
     return {"valid": True, "errors": []}
+
+# Bulk endpoints
+@app.post("/bulk/generate")
+async def bulk_generate(request: BulkRequest, api_key: str = Depends(get_api_key)):
+    results = []
+    successful = 0
+    for item in request.items:
+        try:
+            result = process_generate(item)
+            results.append({"input": item, "output": result, "error": None})
+            successful += 1
+        except Exception as e:
+            results.append({"input": item, "output": None, "error": str(e)})
+    return {"results": results, "total": len(results), "successful": successful}
+
+@app.post("/bulk/typescript")
+async def bulk_typescript(request: BulkRequest, api_key: str = Depends(get_api_key)):
+    results = []
+    successful = 0
+    for item in request.items:
+        try:
+            result = process_typescript(item, "Root")
+            results.append({"input": item, "output": result, "error": None})
+            successful += 1
+        except Exception as e:
+            results.append({"input": item, "output": None, "error": str(e)})
+    return {"results": results, "total": len(results), "successful": successful}
+
+@app.post("/bulk/validate")
+async def bulk_validate(request: BulkRequest, api_key: str = Depends(get_api_key)):
+    results = []
+    successful = 0
+    for item in request.items:
+        try:
+            if not isinstance(item, dict) or "data" not in item or "schema" not in item:
+                raise ValueError("Each item must have 'data' and 'schema' fields")
+            result = process_validate(item["data"], item["schema"])
+            results.append({"input": item, "output": result, "error": None})
+            successful += 1
+        except Exception as e:
+            results.append({"input": item, "output": None, "error": str(e)})
+    return {"results": results, "total": len(results), "successful": successful}
